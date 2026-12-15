@@ -1,0 +1,15 @@
+{
+  "name": "herdr-kakaotalk-watcher",
+  "owner": {
+    "name": "Jade Won"
+  },
+  "metadata": {
+    "description": "💬 in the Claude Code status line while one watched chat has unread messages."
+  },
+  "plugins": [
+    {
+      "name": "bubble",
+      "source": "./claude-mod/bubble"
+    }
+  ]
+}

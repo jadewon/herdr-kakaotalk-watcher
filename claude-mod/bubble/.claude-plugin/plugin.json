@@ -1,0 +1,10 @@
+{
+  "name": "bubble",
+  "version": "0.5.0",
+  "description": "Shows 💬 on the working line and at the front of the status line while a local state file says so.",
+  "author": {
+    "name": "Jade Won"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
