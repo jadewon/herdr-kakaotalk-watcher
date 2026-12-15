@@ -21,6 +21,11 @@
 // Thrown errors are short and name no app or person: the reply window shows them.
 ObjC.import('AppKit');
 ObjC.import('CoreGraphics');
+ObjC.import('ApplicationServices');
+
+// Accessibility is granted per build of the watcher (its cdhash). Without it every
+// window read comes back empty, which would otherwise look like a closed app window.
+function trusted() { try { return $.AXIsProcessTrusted() === true; } catch (e) { return false; } }
 
 const BUNDLE = 'com.kakao.KakaoTalkMac';
 const MAIN = 'Main Window';
@@ -265,9 +270,10 @@ function dump(job) {
   const t0 = Date.now();
   const names = (job.names || []).filter((n) => typeof n === 'string' && n !== '');
   const out = {
-    appRunning: false, mainWindow: false, chatsTab: false, list: false,
+    accessibility: trusted(), appRunning: false, mainWindow: false, chatsTab: false, list: false,
     nameCount: names.length, rowCount: 0, matchCount: 0, selfMatchCount: 0, rows: [],
   };
+  if (!out.accessibility) return JSON.stringify(out);
   if (!runningApp()) return JSON.stringify(out);
   out.appRunning = true;
   const proc = processOf();
@@ -294,6 +300,7 @@ function run() {
   if (!job.text) fail('empty text');
   const names = job.self ? [] : (job.names || []);
   if (!job.self && !names.length) fail('chat not found in the list');
+  if (!trusted()) fail('accessibility permission missing');
 
   const before = $.NSWorkspace.sharedWorkspace.frontmostApplication;
   const pb = $.NSPasteboard.generalPasteboard;

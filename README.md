@@ -234,6 +234,7 @@ In the reply window:
 | `messages unavailable` | the watcher has no reading of the chat yet, or its last reading failed; see the state file. |
 | `not sent: Accessibility permission missing for the watcher` | add (or re-add after a rebuild) the binary under Accessibility. |
 | `not sent: Automation permission for System Events missing for the watcher` | System Settings › Privacy & Security › Automation: allow System Events for the watcher. |
+| `not sent: accessibility permission missing` | the watcher's Accessibility entry belongs to an older build: in System Settings › Privacy & Security › Accessibility remove `kakao-unread-watcher` with − and add `~/.local/bin/kakao-unread-watcher` again (needed after every run of `install.sh`). |
 | `not sent: chat app not running` / `not sent: chat app not signed in` / `not sent: chat app window not found` | open KakaoTalk and sign in. |
 | `not sent: chat list not found` / `not sent: input field not found` | KakaoTalk's window did not have the expected layout (an update may have changed it); nothing was sent. |
 | `not sent: chat not found in the list` | the chat list shows the person under a name other than the three names in the DB, or the row is not loaded; scroll the chat list to it once. If it persists, run `-ax-dump` (below) to see what the matcher finds. |
@@ -248,7 +249,7 @@ In the reply window:
 
 ### What the reply sees in KakaoTalk (`-ax-dump`)
 
-When replies fail with `chat not found in the list` or `chat list not found` (for example after a KakaoTalk update), `-ax-dump` shows what the reply's row matcher sees, without sending anything. It reads KakaoTalk's open windows only: it does not start the app, bring it to the front, open a menu, press a key or click. It prints one JSON object: `appRunning`, `mainWindow`, `chatsTab`, `list` (each found or not), `nameCount` (names loaded for the person), `rowCount`, `matchCount` (rows that hold one of the names; a send needs exactly 1), `selfMatchCount` (rows of your self chat), `elapsedMs` (how long reading the list took), and, for the first 12 rows, an outline of each element: depth, role, identifier, a description only when it is a `badge …` marker such as the self chat's `badge me` (any other description, which can be a person's name, prints as `"<text>"`), the length of its value and whether the value is one of the person's names. No name or message text is printed. Keep KakaoTalk's main window open; it may sit behind other windows.
+When replies fail with `chat not found in the list` or `chat list not found` (for example after a KakaoTalk update), `-ax-dump` shows what the reply's row matcher sees, without sending anything. It reads KakaoTalk's open windows only: it does not start the app, bring it to the front, open a menu, press a key or click. It prints one JSON object: `accessibility` (false: re-add the watcher under Accessibility, nothing else is read), `appRunning`, `mainWindow`, `chatsTab`, `list` (each found or not), `nameCount` (names loaded for the person), `rowCount`, `matchCount` (rows that hold one of the names; a send needs exactly 1), `selfMatchCount` (rows of your self chat), `elapsedMs` (how long reading the list took), and, for the first 12 rows, an outline of each element: depth, role, identifier, a description only when it is a `badge …` marker such as the self chat's `badge me` (any other description, which can be a person's name, prints as `"<text>"`), the length of its value and whether the value is one of the person's names. No name or message text is printed. Keep KakaoTalk's main window open; it may sit behind other windows.
 
 It needs the watcher's Accessibility permission, which no terminal should have, so run it as a one-off launchd job from the repo folder:
 
@@ -528,6 +529,7 @@ Claude Code 에서는 상태가 바뀔 때 모드가 한 줄을 남깁니다:
 | `messages unavailable` | watcher 가 아직 채팅을 읽지 못했거나 마지막 읽기가 실패했습니다. 상태 파일을 보세요. |
 | `not sent: Accessibility permission missing for the watcher` | 손쉬운 사용에 바이너리를 추가하세요 (다시 빌드했다면 다시 추가). |
 | `not sent: Automation permission for System Events missing for the watcher` | 시스템 설정 › 개인정보 보호 및 보안 › 자동화에서 watcher 의 System Events 를 허용하세요. |
+| `not sent: accessibility permission missing` | 손쉬운 사용 권한이 예전 빌드의 것입니다. 시스템 설정 › 개인정보 보호 및 보안 › 손쉬운 사용에서 `kakao-unread-watcher` 를 − 로 지우고 `~/.local/bin/kakao-unread-watcher` 를 다시 추가하세요 (`install.sh` 를 실행할 때마다 필요). |
 | `not sent: chat app not running` / `not sent: chat app not signed in` / `not sent: chat app window not found` | 카카오톡을 열고 로그인하세요. |
 | `not sent: chat list not found` / `not sent: input field not found` | 카카오톡 창의 구성이 예상과 달랐습니다 (업데이트로 바뀌었을 수 있습니다). 아무것도 보내지 않았습니다. |
 | `not sent: chat not found in the list` | 채팅 목록에 DB 의 세 이름과 다른 이름으로 나오거나, 그 줄이 아직 로드되지 않았습니다. 채팅 목록을 그 줄까지 한 번 스크롤하세요. 계속되면 아래 `-ax-dump` 로 줄 찾기가 무엇을 보는지 확인하세요. |
@@ -542,7 +544,7 @@ Claude Code 에서는 상태가 바뀔 때 모드가 한 줄을 남깁니다:
 
 ### 답장이 카카오톡에서 보는 것 (`-ax-dump`)
 
-답장이 `chat not found in the list` 나 `chat list not found` 로 실패하면 (예: 카카오톡 업데이트 뒤), `-ax-dump` 로 답장의 줄 찾기가 무엇을 보는지 아무것도 보내지 않고 확인할 수 있습니다. 이미 열려 있는 카카오톡 창만 읽습니다: 앱을 실행하거나 앞으로 가져오지 않고, 메뉴를 열지 않고, 키를 누르거나 클릭하지 않습니다. 출력은 JSON 하나입니다: `appRunning`, `mainWindow`, `chatsTab`, `list` (각각 찾았는지), `nameCount` (상대 이름을 몇 개 읽었는지), `rowCount`, `matchCount` (이름 중 하나를 가진 줄 수. 보내려면 정확히 1 이어야 함), `selfMatchCount` ("나와의 채팅" 줄 수), `elapsedMs` (목록을 읽는 데 걸린 시간), 그리고 처음 12줄에 대해 요소마다 깊이, 역할, 식별자, 설명 ("나와의 채팅" 표시인 `badge me` 같은 `badge …` 표시일 때만. 사람 이름일 수 있는 다른 설명은 `"<text>"`), 값의 길이, 값이 상대 이름 중 하나인지. 이름이나 메시지 텍스트는 출력하지 않습니다. 카카오톡 메인 창은 열어 두세요. 다른 창 뒤에 있어도 됩니다.
+답장이 `chat not found in the list` 나 `chat list not found` 로 실패하면 (예: 카카오톡 업데이트 뒤), `-ax-dump` 로 답장의 줄 찾기가 무엇을 보는지 아무것도 보내지 않고 확인할 수 있습니다. 이미 열려 있는 카카오톡 창만 읽습니다: 앱을 실행하거나 앞으로 가져오지 않고, 메뉴를 열지 않고, 키를 누르거나 클릭하지 않습니다. 출력은 JSON 하나입니다: `accessibility` (false 이면 손쉬운 사용에 watcher 를 다시 추가하세요. 그 밖에는 아무것도 읽지 않습니다), `appRunning`, `mainWindow`, `chatsTab`, `list` (각각 찾았는지), `nameCount` (상대 이름을 몇 개 읽었는지), `rowCount`, `matchCount` (이름 중 하나를 가진 줄 수. 보내려면 정확히 1 이어야 함), `selfMatchCount` ("나와의 채팅" 줄 수), `elapsedMs` (목록을 읽는 데 걸린 시간), 그리고 처음 12줄에 대해 요소마다 깊이, 역할, 식별자, 설명 ("나와의 채팅" 표시인 `badge me` 같은 `badge …` 표시일 때만. 사람 이름일 수 있는 다른 설명은 `"<text>"`), 값의 길이, 값이 상대 이름 중 하나인지. 이름이나 메시지 텍스트는 출력하지 않습니다. 카카오톡 메인 창은 열어 두세요. 다른 창 뒤에 있어도 됩니다.
 
 watcher 의 손쉬운 사용 권한이 필요하고 터미널에는 그 권한을 주면 안 되므로, 저장소 폴더에서 한 번만 도는 launchd 작업으로 실행합니다:
 

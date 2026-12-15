@@ -38,6 +38,7 @@ var sendErrors = []string{
 	"chat app not running",
 	"chat app not signed in",
 	"chat app window not found",
+	"accessibility permission missing",
 	"chat list not found",
 	"chat not found in the list",
 	"more than one chat matches",
