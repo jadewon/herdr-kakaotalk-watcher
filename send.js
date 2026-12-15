@@ -1,6 +1,8 @@
 // Run by kakao-unread-watcher (send.go) as: osascript -l JavaScript -e <this file>
 // Reads {"names":[...],"self":bool,"text":"..."} on stdin, sends the text to that
 // one chat of KakaoTalk for Mac by UI automation and prints "sent".
+// With {"dump":true,"names":[...]} it sends nothing: it reads the app's existing
+// windows only and prints one JSON outline of the chat list (see dump()).
 //
 // The steps are kakaocli's `send` (KakaoAutomator.sendMessage with AXHelpers and
 // AppLifecycle, v0.6.0): make sure the app runs and shows its main window, bring
@@ -12,8 +14,11 @@
 // the clipboard (Korean text typed as keystrokes goes through the input method),
 // the old clipboard comes back, every key press first checks that the app is
 // still in front, and the app that was in front before comes back at the end.
+// kakaocli found the row's name through one AXStaticText with the identifier
+// `_NS:18`, written for an older app build; a row here matches on the text itself
+// (rowHasName), whatever its identifier.
 //
-// Thrown errors are short and name no app or person: the reply dialog shows them.
+// Thrown errors are short and name no app or person: the reply window shows them.
 ObjC.import('AppKit');
 ObjC.import('CoreGraphics');
 
@@ -73,24 +78,33 @@ function chatList(win) {
   }
   return null;
 }
-function rowLabel(row) {
+// Everything inside a row's cells, a few levels down, never into a scroll area:
+// f(el, role) is called on each element until it returns true.
+const ROW_DEPTH = 4;
+function someInRow(row, f) {
   for (const cell of children(row)) {
     if (roleOf(cell) !== 'AXCell') continue;
-    for (const c of children(cell)) {
-      if (roleOf(c) === 'AXStaticText' && idOf(c) === '_NS:18') return attr(c, 'AXValue');
-    }
-  }
-  return null;
-}
-function isSelfRow(row) {
-  for (const cell of children(row)) {
-    if (roleOf(cell) !== 'AXCell') continue;
-    for (const c of children(cell)) {
-      if (roleOf(c) === 'AXImage' && String(attr(c, 'AXDescription') || '').includes('badge me')) return true;
+    let level = children(cell);
+    for (let d = 1; d <= ROW_DEPTH && level.length; d++) {
+      const next = [];
+      for (const el of level) {
+        const r = roleOf(el);
+        if (f(el, r)) return true;
+        if (r !== 'AXScrollArea' && d < ROW_DEPTH) next.push(...children(el));
+      }
+      level = next;
     }
   }
   return false;
 }
+// The chat's row: a text in it reads exactly one of the names.
+function isName(names, v) { return typeof v === 'string' && names.includes(v); }
+function rowHasName(row, names) {
+  return names.length > 0 && someInRow(row, (el, r) => r === 'AXStaticText' && isName(names, attr(el, 'AXValue')));
+}
+// The self chat's row carries the "badge me" image.
+function isSelfImage(el, r) { return r === 'AXImage' && String(attr(el, 'AXDescription') || '').includes('badge me'); }
+function isSelfRow(row) { return someInRow(row, isSelfImage); }
 function inputField(win) {
   for (const area of children(win)) {
     if (roleOf(area) !== 'AXScrollArea') continue;
@@ -201,9 +215,82 @@ function restoreClipboard(pb, saved) {
 }
 const norm = (s) => String(s).replace(/\r\n?/g, '\n').trim();
 
+// ---- dump: what the matcher sees, without sending ----
+// Read-only: no activation, no bringing to front, no menu, no key, no click, no
+// press. Existing windows only; a hidden main window is reported, not shown.
+// Prints counts and, for the first rows, an outline of roles and identifiers.
+// No text value leaves: a value is reported by its length and whether it is one
+// of the names; a description only when it is a `badge …` marker (the self-chat
+// sign) and names no one. Any other description can be a person's name, Latin
+// letters included, so it is only reported as "<text>".
+const DUMP_ROWS = 12;
+function plain(names, v, re) {
+  if (v === null || v === undefined || v === '') return null;
+  const s = String(v);
+  if (!re.test(s) || names.some((n) => n && (s.includes(n) || n.includes(s)))) return '<text>';
+  return s;
+}
+function outline(row, names) {
+  const out = [];
+  const note = (el, r, d) => {
+    const v = attr(el, 'AXValue');
+    out.push({
+      depth: d,
+      role: r,
+      id: plain(names, idOf(el), /^[A-Za-z0-9 _:.-]{1,40}$/),
+      desc: plain(names, attr(el, 'AXDescription'), /^badge[a-z _-]{0,34}$/),
+      valueLength: typeof v === 'string' ? v.length : null,
+      valueIsName: isName(names, v),
+    });
+  };
+  note(row, roleOf(row), 0);
+  for (const cell of children(row)) {
+    const cr = roleOf(cell);
+    note(cell, cr, 1);
+    if (cr !== 'AXCell') continue;
+    let level = children(cell);
+    for (let d = 1; d <= ROW_DEPTH && level.length; d++) {
+      const next = [];
+      for (const el of level) {
+        const r = roleOf(el);
+        note(el, r, d + 1);
+        if (r !== 'AXScrollArea' && d < ROW_DEPTH) next.push(...children(el));
+      }
+      level = next;
+    }
+  }
+  return out;
+}
+function dump(job) {
+  const t0 = Date.now();
+  const names = (job.names || []).filter((n) => typeof n === 'string' && n !== '');
+  const out = {
+    appRunning: false, mainWindow: false, chatsTab: false, list: false,
+    nameCount: names.length, rowCount: 0, matchCount: 0, selfMatchCount: 0, rows: [],
+  };
+  if (!runningApp()) return JSON.stringify(out);
+  out.appRunning = true;
+  const proc = processOf();
+  const main = proc ? mainWindow(proc) : null;
+  if (!main) return JSON.stringify(out);
+  out.mainWindow = true;
+  out.chatsTab = !!findById(main, 'AXCheckBox', 'chatrooms', 6);
+  const list = chatList(main);
+  if (!list) return JSON.stringify(out);
+  out.list = true;
+  const rows = children(list.table).filter((r) => roleOf(r) === 'AXRow');
+  out.rowCount = rows.length;
+  out.matchCount = rows.filter((r) => rowHasName(r, names)).length;
+  out.selfMatchCount = rows.filter(isSelfRow).length;
+  out.rows = rows.slice(0, DUMP_ROWS).map((r) => outline(r, names));
+  out.elapsedMs = Date.now() - t0; // the walk a send also does, against its 60 s limit
+  return JSON.stringify(out);
+}
+
 // ---- send (KakaoAutomator.sendMessage) ----
 function run() {
   const job = JSON.parse(readStdin());
+  if (job.dump) return dump(job); // before anything that activates, presses or restores
   if (!job.text) fail('empty text');
   const names = job.self ? [] : (job.names || []);
   if (!job.self && !names.length) fail('chat not found in the list');
@@ -230,7 +317,7 @@ function run() {
     const list = chatList(main);
     if (!list) fail('chat list not found');
     const rows = children(list.table).filter((r) => roleOf(r) === 'AXRow');
-    const hits = rows.filter((r) => (job.self ? isSelfRow(r) : names.includes(rowLabel(r))));
+    const hits = rows.filter((r) => (job.self ? isSelfRow(r) : rowHasName(r, names)));
     if (!hits.length) fail('chat not found in the list');
     if (hits.length > 1) fail('more than one chat matches');
     const row = hits[0];

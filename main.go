@@ -8,11 +8,14 @@
 // file: the state file holds the boolean, a heartbeat and a name-free error. One
 // program on purpose: a single thing to manage.
 //
-// Clicking the toast opens Herdr's reply dialog (herdr-mod/bubble-reply). It
-// asks this process, over an owner-only Unix socket (server.go), for the watched
-// chat's last messages, which live in memory only (messages.go), and to send a
+// Clicking the toast opens Herdr's reply window (herdr-mod/bubble-reply), which
+// stays open until Esc. It asks this process, over an owner-only Unix socket
+// (server.go), for the watched chat's last messages, which live in memory only
+// (messages.go), shows the ones after your last reply, and asks it to send a
 // reply, which this process types into the chat app by UI automation (send.go,
-// send.js) under its own Accessibility permission.
+// send.js) under its own Accessibility permission. Each send attempt leaves one
+// log line, "send: ok" or "send failed: <reason>", never the text. -ax-dump runs
+// send.js read-only to show what its row matcher sees in the app's window.
 //
 // The person to watch comes from -sender or, normally, from WATCH_SENDER in the
 // .env file named by -env (envfile.go). The file is read again on every pass, so
@@ -75,7 +78,7 @@ func main() {
 	envPath := flag.String("env", "", "absolute path of the .env file that holds WATCH_SENDER; required unless -sender is given")
 	checkEnv := flag.Bool("check-env", false, "resolve the person's name from -sender/-env and exit: 0 when set, 1 with the reason (the name is never printed)")
 	out := flag.String("out", filepath.Join(home, "Library/Caches/kakao-unread/state.json"), "state file the mod reads")
-	sock := flag.String("sock", filepath.Join(home, "Library/Caches/kakao-unread/watcher.sock"), "Unix socket that serves the reply dialog")
+	sock := flag.String("sock", filepath.Join(home, "Library/Caches/kakao-unread/watcher.sock"), "Unix socket that serves the reply window")
 	interval := flag.Duration("interval", 3*time.Second, "how often the DB's WAL file is stat'ed")
 	forceEvery := flag.Duration("force", 60*time.Second, "query even without a WAL change at least this often")
 	sqlcipher := flag.String("sqlcipher", "/opt/homebrew/bin/sqlcipher", "sqlcipher CLI")
@@ -85,6 +88,7 @@ func main() {
 	clientOp := flag.String("client", "", "talk to the running watcher and print its JSON reply: messages | send (text on stdin, or -text-b64)")
 	textB64 := flag.String("text-b64", "", "with -client send: the text, base64 (for callers that cannot write to stdin)")
 	sendTest := flag.Bool("send-test", false, "ask the running watcher to send one fixed test line to your own self chat (never to a person)")
+	axDump := flag.Bool("ax-dump", false, "print, as one JSON object, what the reply's row matcher sees in KakaoTalk's open main window, and exit; sends nothing, presses nothing, never brings the app to front, prints no names or message text")
 	flag.Parse()
 
 	// Client modes only talk to the socket: no DB, no .env, no permission needed.
@@ -115,6 +119,34 @@ func main() {
 		return
 	}
 
+	if *axDump {
+		// The names come the way a send gets them; without them the dump still
+		// shows the structure (nameCount 0). Run it from launchd so it has the
+		// watcher's Accessibility permission, not the terminal's.
+		var names []string
+		name, err := sender()
+		var db, key string
+		if err == nil {
+			db, key, err = openDB(*sqlcipher)
+		}
+		if err == nil {
+			var c chat
+			if c, err = query(*sqlcipher, db, key, name); err == nil {
+				names = c.Names
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "kakao-unread-watcher: names not loaded:", err)
+		}
+		out, err := runAXDump(names)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "kakao-unread-watcher:", err)
+			os.Exit(1)
+		}
+		fmt.Println(out)
+		return
+	}
+
 	if *once {
 		name, err := sender()
 		var db, key string
@@ -139,7 +171,7 @@ func main() {
 	live := &liveChat{}
 	// The reply socket is an extra: when it cannot open, the badge and toast still run.
 	if ln, err := listen(*sock); err != nil {
-		log.Printf("socket: %v (the reply dialog is off)", err)
+		log.Printf("socket: %v (the reply window is off)", err)
 	} else {
 		go serve(ln, &handler{messages: live.messages, send: sendFunc(live, runSendJS), sendTest: sendTestFunc(runSendJS)})
 	}
@@ -189,7 +221,7 @@ func main() {
 			} else {
 				lastSig = sig
 				next.Unread, next.Error = c.Unread, ""
-				// The dialog's messages: in memory only, refreshed with every reading.
+				// The reply window's messages: in memory only, refreshed with every reading.
 				msgs, merr := loadMessages(*sqlcipher, db, key, c.ID)
 				if merr != nil && merr.Error() != live.lastErr() {
 					log.Printf("messages: %v", merr)

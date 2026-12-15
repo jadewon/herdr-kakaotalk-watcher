@@ -1,19 +1,22 @@
 package main
 
-// The reply dialog's view of the watched chat: its last messages, read with each
+// The reply window's view of the watched chat: its last messages, read with each
 // reading of the DB and kept in this process's memory only. Nothing here is ever
 // written to disk or logged.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"sync"
 )
 
 const messageCount = 20
 
-// Message is one line of the dialog. Text is the message as sent; a message that
+// Message is one line of the reply window. Text is the message as sent; a message that
 // carries no text (a photo, a sticker) gets a short label instead.
 type Message struct {
 	Text string `json:"text"`
@@ -21,12 +24,39 @@ type Message struct {
 	Me   bool   `json:"me"`
 }
 
-// errNoMessages is what the dialog sees while nothing is loaded. The reason (DB,
+// errNoMessages is what the reply window sees while nothing is loaded. The reason (DB,
 // permission, name) stays in the state file and the log, never on screen.
 var errNoMessages = errors.New("messages unavailable")
 
 // Message types as kakaocli's Message.swift lists them, for messages without text.
 var typeLabels = map[int]string{2: "(photo)", 3: "(video)", 4: "(voice)", 5: "(sticker)", 6: "(file)", 7: "(location)"}
+
+// unixSeconds reads a sentAt column. KakaoTalk stores unix seconds, on some app
+// builds with a fraction (1797318284.395354); the fraction is dropped. A quoted
+// number and null (0) are taken too.
+type unixSeconds int64
+
+func (u *unixSeconds) UnmarshalJSON(b []byte) error {
+	b = bytes.Trim(bytes.TrimSpace(b), `"`)
+	if string(b) == "null" || len(b) == 0 {
+		*u = 0
+		return nil
+	}
+	f, err := strconv.ParseFloat(string(b), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fmt.Errorf("sentAt %q is not a number", b)
+	}
+	*u = unixSeconds(math.Trunc(f))
+	return nil
+}
+
+// messageRow is one row of the messages query, as sqlcipher's JSON gives it.
+type messageRow struct {
+	Text   *string     `json:"t"`
+	At     unixSeconds `json:"at"`
+	Author int64       `json:"a"`
+	Type   int         `json:"ty"`
+}
 
 // loadMessages reads the last messageCount messages of one chat, oldest first.
 // chatID comes from the DB itself, so the SQL holds no outside text.
@@ -38,19 +68,20 @@ func loadMessages(sqlcipher, db, key string, chatID int64) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rows []struct {
-		Text   *string `json:"t"`
-		At     int64   `json:"at"`
-		Author int64   `json:"a"`
-		Type   int     `json:"ty"`
-	}
+	return decodeMessages(body[0], body[1])
+}
+
+// decodeMessages turns the two query outputs (messages newest first, own user id)
+// into the reply window's lines, oldest first.
+func decodeMessages(rowsBody, meBody string) ([]Message, error) {
+	var rows []messageRow
 	var me []struct {
 		ID int64 `json:"me"`
 	}
-	if err := decodeRows(body[0], &rows); err != nil {
+	if err := decodeRows(rowsBody, &rows); err != nil {
 		return nil, err
 	}
-	if err := decodeRows(body[1], &me); err != nil {
+	if err := decodeRows(meBody, &me); err != nil {
 		return nil, err
 	}
 	if len(me) == 0 {
@@ -67,7 +98,7 @@ func loadMessages(sqlcipher, db, key string, chatID int64) ([]Message, error) {
 				text = "(message)"
 			}
 		}
-		out = append(out, Message{Text: text, At: r.At, Me: r.Author == me[0].ID})
+		out = append(out, Message{Text: text, At: int64(r.At), Me: r.Author == me[0].ID})
 	}
 	slices.Reverse(out)
 	return out, nil
@@ -99,7 +130,7 @@ func (l *liveChat) lastErr() string {
 	return l.err.Error()
 }
 
-// messages answers the dialog: a copy, or errNoMessages when nothing is loaded.
+// messages answers the reply window: a copy, or errNoMessages when nothing is loaded.
 func (l *liveChat) messages() ([]Message, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

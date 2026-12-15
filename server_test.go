@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func TestMessagesOp(t *testing.T) {
 	w.live.set([]string{"홍길동"}, nil, errors.New("sqlcipher: file is not a database"))
 	m = reply(t, h, `{"op":"messages"}`)
 	if m["error"] != "messages unavailable" || len(m["messages"].([]any)) != 0 {
-		t.Fatalf("a load error must reach the dialog only as a generic line: %v", m)
+		t.Fatalf("a load error must reach the reply window only as a generic line: %v", m)
 	}
 	w.live.clear()
 	if m = reply(t, h, `{"op":"messages"}`); m["error"] != "messages unavailable" {
@@ -240,5 +241,50 @@ func TestSendScriptStopsWithoutRecipient(t *testing.T) {
 	}
 	if err := runSendJS(sendJob{Text: "x"}); err == nil || err.Error() != "chat not found in the list" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Every send attempt leaves exactly one log line, "send: ok" or "send failed:
+// <reason>", and the line never carries the text.
+func TestEachSendAttemptIsLogged(t *testing.T) {
+	w := newFakeWorld()
+	h := w.handler()
+	var lines []string
+	h.logf = func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+	const secret = "비밀 답장 7f3a"
+	send := func(text string) {
+		b, _ := json.Marshal(request{Op: "send", Text: text})
+		h.handle(b)
+	}
+
+	send(secret)
+	w.fail = errors.New("chat window did not open")
+	send(secret)
+	w.fail = errors.New("osascript: " + secret) // an error off the list is logged only as "send failed"
+	send(secret)
+	w.fail = nil
+	send("   ")
+	send(strings.Repeat("가", maxTextChars+1))
+	h.handle([]byte(`{"op":"send-test"}`))
+	w.live.clear()
+	send(secret)
+	h.handle([]byte(`{"op":"messages"}`))
+
+	want := []string{
+		"send: ok",
+		"send failed: chat window did not open",
+		"send failed: send failed",
+		"send failed: empty text",
+		"send failed: text longer than 2000 characters",
+		"send: ok",
+		"send failed: chat not loaded",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("log lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	for _, l := range lines {
+		if strings.Contains(l, secret) || strings.Contains(l, "홍길동") {
+			t.Fatalf("a log line carries the text or the name: %q", l)
+		}
 	}
 }

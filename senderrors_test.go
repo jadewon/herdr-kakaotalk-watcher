@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Every fail('…') reason in send.js must be on the list the dialog may show;
+// Every fail('…') reason in send.js must be on the list the reply window may show;
 // a reason missing from it reaches the user only as "send failed".
 func TestEverySendFailureIsShown(t *testing.T) {
 	ms := regexp.MustCompile(`fail\('([^']+)'\)`).FindAllStringSubmatch(sendJS, -1)
@@ -25,7 +25,7 @@ func TestEverySendFailureIsShown(t *testing.T) {
 	}
 }
 
-// Every reason the dialog can show must be explained in both README error tables.
+// Every reason the reply window can show must be explained in both README error tables.
 func TestEverySendFailureIsDocumented(t *testing.T) {
 	b, err := os.ReadFile("README.md")
 	if err != nil {

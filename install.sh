@@ -71,7 +71,7 @@ cp "$BUILD_DIR/$NAME" "$BIN.new"
 chmod 0755 "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 
-# 6. Herdr mods (the toast and the reply dialog): links to this repo, so a pull updates them.
+# 6. Herdr mods (the toast and the reply window): links to this repo, so a pull updates them.
 link_mod() {
 	local name=$1 src="$REPO/herdr-mod/$1" dst="$MODS_DIR/$1" backup
 	if [[ -L "$dst" ]]; then
@@ -125,7 +125,7 @@ Installed. These steps are yours:
    again: the ad-hoc signature changes with each build, and macOS then denies the old entry.
    Check it:  cat ~/Library/Caches/kakao-unread/state.json   (no "error" field = working)
 
-2. Accessibility for the watcher, for replies from the 💬 dialog (it lets the watcher
+2. Accessibility for the watcher, for replies from the 💬 window (it lets the watcher
    operate other apps' windows, which is how a reply is typed into the chat app):
    System Settings › Privacy & Security › Accessibility › +
    press ⌘⇧G, type  ~/.local/bin/$NAME  and add it. Re-add it after every rebuild too.

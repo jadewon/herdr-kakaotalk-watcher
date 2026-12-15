@@ -1,6 +1,6 @@
 package main
 
-// The reply dialog talks to the watcher over a Unix socket in the watcher's
+// The reply window talks to the watcher over a Unix socket in the watcher's
 // cache folder (0700, socket 0600): one JSON object per line each way.
 //
 //	{"op":"messages"}            -> {"messages":[{"text","at","me"}], "error"?}
@@ -49,13 +49,35 @@ type sendReply struct {
 	Error string `json:"error"`
 }
 
-// handler answers one request. Its three functions are the whole outside world,
-// so tests give it fakes.
+// Reasons a send request is refused before any send runs.
+var (
+	errEmptyText = "empty text"
+	errTooLong   = fmt.Sprintf("text longer than %d characters", maxTextChars)
+)
+
+// handler answers one request. Its functions are the whole outside world, so
+// tests give it fakes.
 type handler struct {
 	messages func() ([]Message, error)
 	send     func(text string) error // to the watched chat, and only there
 	sendTest func() error            // the fixed line to the self chat
-	sendMu   sync.Mutex              // one UI automation at a time
+	logf     func(format string, args ...any)
+	sendMu   sync.Mutex // one UI automation at a time
+}
+
+// logSend writes the one log line of a send attempt: "send: ok" or
+// "send failed: <reason>". Never the text.
+func (h *handler) logSend(r sendReply) sendReply {
+	logf := h.logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	if r.OK {
+		logf("send: ok")
+	} else {
+		logf("send failed: %s", sendLogReason(r.Error))
+	}
+	return r
 }
 
 func (h *handler) handle(line []byte) any {
@@ -76,14 +98,14 @@ func (h *handler) handle(line []byte) any {
 	case "send":
 		text := strings.TrimSpace(req.Text)
 		if text == "" {
-			return sendReply{Error: "empty text"}
+			return h.logSend(sendReply{Error: errEmptyText})
 		}
 		if utf8.RuneCountInString(text) > maxTextChars {
-			return sendReply{Error: fmt.Sprintf("text longer than %d characters", maxTextChars)}
+			return h.logSend(sendReply{Error: errTooLong})
 		}
-		return h.locked(func() error { return h.send(text) })
+		return h.logSend(h.locked(func() error { return h.send(text) }))
 	case "send-test":
-		return h.locked(h.sendTest)
+		return h.logSend(h.locked(h.sendTest))
 	}
 	return sendReply{Error: "unknown op"}
 }

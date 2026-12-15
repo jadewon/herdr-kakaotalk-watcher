@@ -1,6 +1,20 @@
 {
   "place": "none",
   "title": "💬",
-  "overlay": { "kind": "dialog", "width": 560, "height": 0.7 },
-  "palette": [{ "title": "💬", "command": "mod.open", "args": { "name": "bubble-reply" }, "words": "reply unread chat" }]
+  "overlay": {
+    "kind": "window",
+    "key": "bubble-reply",
+    "width": 380,
+    "height": 300
+  },
+  "palette": [
+    {
+      "title": "💬",
+      "command": "mod.open",
+      "args": {
+        "name": "bubble-reply"
+      },
+      "words": "reply unread chat"
+    }
+  ]
 }
