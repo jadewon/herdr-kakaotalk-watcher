@@ -28,6 +28,11 @@ type Message struct {
 // permission, name) stays in the state file and the log, never on screen.
 var errNoMessages = errors.New("messages unavailable")
 
+// errNoDiskAccess replaces errNoMessages, and "chat not loaded" on a send, when
+// macOS refused the last DB read: the one cause fixed in System Settings (re-add the
+// watcher under Full Disk Access after every build), so the window names it.
+var errNoDiskAccess = errors.New("full disk access missing")
+
 // Message types as kakaocli's Message.swift lists them, for messages without text.
 var typeLabels = map[int]string{2: "(photo)", 3: "(video)", 4: "(voice)", 5: "(sticker)", 6: "(file)", 7: "(location)"}
 
@@ -111,12 +116,27 @@ type liveChat struct {
 	names []string
 	msgs  []Message
 	err   error
+	// blocked is a screen-safe reason nothing is loaded (errNoDiskAccess), or nil.
+	blocked error
 }
 
 func (l *liveChat) set(names []string, msgs []Message, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.names, l.msgs, l.err = names, msgs, err
+	l.names, l.msgs, l.err, l.blocked = names, msgs, err, nil
+}
+
+// block drops what was loaded and keeps reason as what the window and a send report.
+func (l *liveChat) block(reason error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.names, l.msgs, l.err, l.blocked = nil, nil, nil, reason
+}
+
+func (l *liveChat) blockedBy() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.blocked
 }
 
 func (l *liveChat) clear() { l.set(nil, nil, nil) }
@@ -134,6 +154,9 @@ func (l *liveChat) lastErr() string {
 func (l *liveChat) messages() ([]Message, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.blocked != nil {
+		return nil, l.blocked
+	}
 	if l.err != nil || l.names == nil {
 		return nil, errNoMessages
 	}

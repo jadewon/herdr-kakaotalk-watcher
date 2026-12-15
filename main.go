@@ -12,10 +12,12 @@
 // stays open until Esc. It asks this process, over an owner-only Unix socket
 // (server.go), for the watched chat's last messages, which live in memory only
 // (messages.go), shows the ones after your last reply, and asks it to send a
-// reply, which this process types into the chat app by UI automation (send.go,
-// send.js) under its own Accessibility permission. Each send attempt leaves one
-// log line, "send: ok" or "send failed: <reason>", never the text. -ax-dump runs
-// send.js read-only to show what its row matcher sees in the app's window.
+// reply, which this process enters into the chat app by UI automation: it calls
+// the Accessibility API itself (send.go, ax.go, ax_darwin.go) under its own
+// Accessibility permission. Each send attempt leaves one log line, "send: ok" or
+// "send failed: <reason>", never the text, after one "send step: <step> <ms>ms"
+// line per step. -ax-dump runs the same row matcher read-only to show what it
+// sees in the app's window.
 //
 // The person to watch comes from -sender or, normally, from WATCH_SENDER in the
 // .env file named by -env (envfile.go). The file is read again on every pass, so
@@ -30,6 +32,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/pbkdf2"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -40,6 +43,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -88,7 +92,7 @@ func main() {
 	clientOp := flag.String("client", "", "talk to the running watcher and print its JSON reply: messages | send (text on stdin, or -text-b64)")
 	textB64 := flag.String("text-b64", "", "with -client send: the text, base64 (for callers that cannot write to stdin)")
 	sendTest := flag.Bool("send-test", false, "ask the running watcher to send one fixed test line to your own self chat (never to a person)")
-	axDump := flag.Bool("ax-dump", false, "print, as one JSON object, what the reply's row matcher sees in KakaoTalk's open main window, and exit; sends nothing, presses nothing, never brings the app to front, prints no names or message text")
+	axDumpFlag := flag.Bool("ax-dump", false, "print, as one JSON object, what the reply's row matcher sees in KakaoTalk's open main window, and exit; sends nothing, presses nothing, never brings the app to front, prints no names or message text")
 	flag.Parse()
 
 	// Client modes only talk to the socket: no DB, no .env, no permission needed.
@@ -119,7 +123,7 @@ func main() {
 		return
 	}
 
-	if *axDump {
+	if *axDumpFlag {
 		// The names come the way a send gets them; without them the dump still
 		// shows the structure (nameCount 0). Run it from launchd so it has the
 		// watcher's Accessibility permission, not the terminal's.
@@ -138,7 +142,11 @@ func main() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "kakao-unread-watcher: names not loaded:", err)
 		}
-		out, err := runAXDump(names)
+		sys := newCGSystem()
+		ctx, cancel := context.WithTimeout(context.Background(), dumpBudget)
+		out, err := dumpJSON(axDump(ctx, sys, names))
+		cancel()
+		sys.close()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "kakao-unread-watcher:", err)
 			os.Exit(1)
@@ -173,7 +181,7 @@ func main() {
 	if ln, err := listen(*sock); err != nil {
 		log.Printf("socket: %v (the reply window is off)", err)
 	} else {
-		go serve(ln, &handler{messages: live.messages, send: sendFunc(live, runSendJS), sendTest: sendTestFunc(runSendJS)})
+		go serve(ln, &handler{messages: live.messages, send: sendFunc(live, sendViaAX), sendTest: sendTestFunc(sendViaAX)})
 	}
 
 	var (
@@ -204,7 +212,7 @@ func main() {
 		if db == "" {
 			if db, key, err = openDB(*sqlcipher); err != nil {
 				db = ""
-				live.clear()
+				clearOrBlock(live, err)
 				next.Unread, next.Error = false, err.Error()
 				write(*out, &cur, next)
 				continue
@@ -216,7 +224,7 @@ func main() {
 			lastQuery = time.Now()
 			if err != nil {
 				db = "" // re-resolve next pass (DB rotated, app re-installed, permission lost)
-				live.clear()
+				clearOrBlock(live, err)
 				next.Unread, next.Error = false, err.Error()
 			} else {
 				lastSig = sig
@@ -235,6 +243,16 @@ func main() {
 		}
 		write(*out, &cur, next)
 	}
+}
+
+// clearOrBlock drops the loaded chat after a failed reading. A refusal by macOS
+// (no Full Disk Access for this build) is kept as the reason the window shows.
+func clearOrBlock(live *liveChat, err error) {
+	if errors.Is(err, fs.ErrPermission) {
+		live.block(errNoDiskAccess)
+		return
+	}
+	live.clear()
 }
 
 // announce says whether a reading is a new unread: true only when it is unread and

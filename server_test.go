@@ -232,18 +232,6 @@ func TestSocketAndClient(t *testing.T) {
 	}
 }
 
-// The real send.js, run through osascript exactly as a send runs it, on the one
-// path that stops before touching any app: no recipient. This proves the script
-// loads with -e, reads its job from stdin and that its error reaches the caller.
-func TestSendScriptStopsWithoutRecipient(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/osascript"); err != nil {
-		t.Skip("no osascript")
-	}
-	if err := runSendJS(sendJob{Text: "x"}); err == nil || err.Error() != "chat not found in the list" {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // Every send attempt leaves exactly one log line, "send: ok" or "send failed:
 // <reason>", and the line never carries the text.
 func TestEachSendAttemptIsLogged(t *testing.T) {
@@ -260,7 +248,7 @@ func TestEachSendAttemptIsLogged(t *testing.T) {
 	send(secret)
 	w.fail = errors.New("chat window did not open")
 	send(secret)
-	w.fail = errors.New("osascript: " + secret) // an error off the list is logged only as "send failed"
+	w.fail = errors.New("unexpected: " + secret) // an error off the list is logged only as "send failed"
 	send(secret)
 	w.fail = nil
 	send("   ")

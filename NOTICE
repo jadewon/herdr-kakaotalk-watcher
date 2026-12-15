@@ -7,8 +7,9 @@ in main.go, the KakaoTalk for Mac database file name and key derivation
 (hashedUUID, databaseName, secureKey) is a Go port of
 Sources/KakaoCore/Database/KeyDerivation.swift, and the device UUID and userId
 discovery (platformUUID, candidateIDs, revisionHashes, bruteSHA512) is a Go port
-of Sources/KakaoCore/Database/DeviceInfo.swift; and the send steps in send.js
-follow Sources/KakaoCore/Automation/KakaoAutomator.swift, AXHelpers.swift and
+of Sources/KakaoCore/Database/DeviceInfo.swift; and the send steps in send.go
+and ax.go, with the direct Accessibility API calls in ax_darwin.go, follow
+Sources/KakaoCore/Automation/KakaoAutomator.swift, AXHelpers.swift and
 AppLifecycle.swift. All at v0.6.0.
 kakaocli is distributed under the following license:
 

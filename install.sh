@@ -39,6 +39,8 @@ xml_escape() {
 
 # 1. Tools
 command -v go >/dev/null 2>&1 || die "go not found: install Go from https://go.dev/dl/ or 'brew install go'"
+# The watcher calls the Accessibility API through cgo, so the build needs a C compiler.
+xcrun --find clang >/dev/null 2>&1 || die "no C compiler: run 'xcode-select --install'"
 SQLCIPHER="$(command -v sqlcipher 2>/dev/null)" || die "sqlcipher not found: brew install sqlcipher"
 HERDR_APP="$(command -v herdr-app 2>/dev/null)" || die "herdr-app not found: install Herdr and put herdr-app on PATH"
 
@@ -48,7 +50,7 @@ HERDR_APP="$(command -v herdr-app 2>/dev/null)" || die "herdr-app not found: ins
 # 3. Build and sign. -trimpath keeps this machine's paths out of the binary.
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/$NAME.XXXXXX")"
 trap 'rm -rf "$BUILD_DIR"' EXIT
-(cd "$REPO" && go build -trimpath -o "$BUILD_DIR/$NAME" .)
+(cd "$REPO" && CGO_ENABLED=1 go build -trimpath -o "$BUILD_DIR/$NAME" .)
 
 # The binary reads .env exactly as the running watcher will; it never prints the name.
 "$BUILD_DIR/$NAME" -env "$ENV_FILE" -check-env ||
@@ -126,10 +128,10 @@ Installed. These steps are yours:
    Check it:  cat ~/Library/Caches/kakao-unread/state.json   (no "error" field = working)
 
 2. Accessibility for the watcher, for replies from the 💬 window (it lets the watcher
-   operate other apps' windows, which is how a reply is typed into the chat app):
+   operate other apps' windows; the watcher calls the Accessibility API itself to
+   enter a reply into the chat app, so this is the only grant a reply needs):
    System Settings › Privacy & Security › Accessibility › +
    press ⌘⇧G, type  ~/.local/bin/$NAME  and add it. Re-add it after every rebuild too.
-   The first reply also asks once to let the watcher control "System Events": allow it.
    Check it, sending one line to your own self chat only:
      ~/.local/bin/$NAME -send-test
 
