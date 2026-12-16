@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // KakaoTalk 26.x stores sentAt with a fraction; a whole-number field made every
@@ -35,6 +36,30 @@ func TestDecodeMessagesFractionalSentAt(t *testing.T) {
 	}
 	if _, err := decodeMessages(`[{"t":"x","at":"soon","a":1,"ty":1}]`, `[{"me":1}]`); err == nil {
 		t.Error("a sentAt that is not a number must fail the reading")
+	}
+}
+
+// A retry of the text you sent last, within resendGuard, stops before anything is
+// written: a "send not confirmed" message that went out late must not go out twice.
+func TestRetryOfJustSentTextStops(t *testing.T) {
+	now := time.Now()
+	live := &liveChat{}
+	live.set([]string{"n"}, []Message{
+		{Text: "older", At: now.Add(-time.Hour).Unix(), Me: true},
+		{Text: "hello ", At: now.Add(-30 * time.Second).Unix(), Me: true},
+		{Text: "from them", At: now.Add(-10 * time.Second).Unix(), Me: false},
+	}, nil)
+	ran := 0
+	send := sendFunc(live, func(sendJob) error { ran++; return nil })
+	if err := send("hello"); errText(err) != "already sent" || ran != 0 {
+		t.Fatalf("retry: got %v ran=%d", err, ran)
+	}
+	if err := send("older"); err != nil || ran != 1 {
+		t.Fatalf("other text: got %v ran=%d", err, ran)
+	}
+	live.set([]string{"n"}, []Message{{Text: "hello", At: now.Add(-3 * time.Minute).Unix(), Me: true}}, nil)
+	if err := send("hello"); err != nil || ran != 2 {
+		t.Fatalf("after the guard: got %v ran=%d", err, ran)
 	}
 }
 

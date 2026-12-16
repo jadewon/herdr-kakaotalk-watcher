@@ -1,20 +1,20 @@
 package main
 
-// The macOS side of a reply: the Accessibility C API (AXUIElement*), CoreGraphics
-// key and mouse events and NSRunningApplication, called in this process, as
-// kakaocli does (Sources/KakaoCore/Automation/AXHelpers.swift). macOS checks this
-// process's own Accessibility grant and nothing else. Every AX call is bounded by
-// the messaging timeout set on the system-wide element and on the app's element.
+// The macOS side of a reply: the Accessibility C API (AXUIElement*) and
+// NSRunningApplication (to find the app's pid), called in this process. macOS
+// checks this process's own Accessibility grant and nothing else. Every AX call is
+// bounded by the messaging timeout set on the system-wide element and on the app's
+// element. Nothing here activates an app, raises a window or posts a key or mouse
+// event; the only writes are an attribute value and an action on one element.
 //
 // Element handles stay on the C side as retained AXUIElementRefs; Go keeps only
 // their address (uintptr) and the session releases them all in close().
 
 /*
 #cgo CFLAGS: -x objective-c -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -framework AppKit
+#cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation -framework AppKit
 #include <stdlib.h>
 #include <stdint.h>
-#include <unistd.h>
 #import <AppKit/AppKit.h>
 #include <ApplicationServices/ApplicationServices.h>
 
@@ -57,24 +57,6 @@ static uintptr_t kw_app_element(int pid, float seconds) {
 	AXUIElementRef e = AXUIElementCreateApplication((pid_t)pid);
 	if (e) AXUIElementSetMessagingTimeout(e, seconds);
 	return (uintptr_t)e;
-}
-
-// The app that has the keyboard, asked live through AX. NSWorkspace's
-// frontmostApplication is updated by the main run loop, which this process does not run.
-static int kw_focused_pid(int *pid) {
-	AXUIElementRef sys = AXUIElementCreateSystemWide();
-	if (!sys) return KW_FAILED;
-	CFTypeRef v = NULL;
-	AXError e = AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute, &v);
-	CFRelease(sys);
-	if (e != kAXErrorSuccess) return KW_FAILED;
-	int st = KW_FAILED;
-	if (v && CFGetTypeID(v) == AXUIElementGetTypeID()) {
-		pid_t p = 0;
-		if (AXUIElementGetPid((AXUIElementRef)v, &p) == kAXErrorSuccess && p > 0) { *pid = (int)p; st = KW_OK; }
-	}
-	if (v) CFRelease(v);
-	return st;
 }
 
 static void kw_release(uintptr_t r) { if (r) CFRelease((CFTypeRef)r); }
@@ -162,38 +144,6 @@ static uintptr_t *kw_copy_elements(uintptr_t el, const char *attr, int *count, i
 	return out;
 }
 
-static uintptr_t kw_copy_element(uintptr_t el, const char *attr, int *status) {
-	CFStringRef name = kw_cf(attr);
-	CFTypeRef v = NULL;
-	AXError e = AXUIElementCopyAttributeValue((AXUIElementRef)el, name, &v);
-	CFRelease(name);
-	*status = kw_status(e);
-	if (e != kAXErrorSuccess) return 0;
-	if (v && CFGetTypeID(v) == AXUIElementGetTypeID()) return (uintptr_t)v; // keeps the copy's retain
-	if (v) CFRelease(v);
-	*status = KW_ABSENT;
-	return 0;
-}
-
-static int kw_frame(uintptr_t el, double *out) {
-	CFTypeRef p = NULL, s = NULL;
-	int st = kw_status(AXUIElementCopyAttributeValue((AXUIElementRef)el, kAXPositionAttribute, &p));
-	if (st == KW_OK) st = kw_status(AXUIElementCopyAttributeValue((AXUIElementRef)el, kAXSizeAttribute, &s));
-	if (st == KW_OK) {
-		CGPoint pt;
-		CGSize sz;
-		if (p && s && CFGetTypeID(p) == AXValueGetTypeID() && CFGetTypeID(s) == AXValueGetTypeID() &&
-			AXValueGetValue((AXValueRef)p, kAXValueTypeCGPoint, &pt) && AXValueGetValue((AXValueRef)s, kAXValueTypeCGSize, &sz)) {
-			out[0] = pt.x; out[1] = pt.y; out[2] = sz.width; out[3] = sz.height;
-		} else {
-			st = KW_ABSENT;
-		}
-	}
-	if (p) CFRelease(p);
-	if (s) CFRelease(s);
-	return st;
-}
-
 static int kw_set_string(uintptr_t el, const char *attr, const char *bytes, long n) {
 	CFStringRef v = CFStringCreateWithBytes(NULL, (const UInt8 *)bytes, n, kCFStringEncodingUTF8, false);
 	if (!v) return 0;
@@ -204,91 +154,46 @@ static int kw_set_string(uintptr_t el, const char *attr, const char *bytes, long
 	return e == kAXErrorSuccess;
 }
 
-static int kw_set_bool(uintptr_t el, const char *attr, int b) {
+// Whether the attribute can be set (AXUIElementIsAttributeSettable).
+static int kw_settable(uintptr_t el, const char *attr, int *val) {
 	CFStringRef name = kw_cf(attr);
-	AXError e = AXUIElementSetAttributeValue((AXUIElementRef)el, name, b ? kCFBooleanTrue : kCFBooleanFalse);
+	Boolean b = false;
+	AXError e = AXUIElementIsAttributeSettable((AXUIElementRef)el, name, &b);
 	CFRelease(name);
-	return e == kAXErrorSuccess;
+	*val = (e == kAXErrorSuccess && b) ? 1 : 0;
+	return kw_status(e);
 }
 
-static int kw_set_rows(uintptr_t table, const char *attr, uintptr_t row) {
-	const void *one[1] = {(const void *)row};
-	CFArrayRef a = CFArrayCreate(NULL, one, 1, &kCFTypeArrayCallBacks);
-	if (!a) return 0;
-	CFStringRef name = kw_cf(attr);
-	AXError e = AXUIElementSetAttributeValue((AXUIElementRef)table, name, a);
-	CFRelease(name);
-	CFRelease(a);
-	return e == kAXErrorSuccess;
+// Whether the element offers the action (AXUIElementCopyActionNames).
+static int kw_has_action(uintptr_t el, const char *action, int *val) {
+	CFArrayRef names = NULL;
+	AXError e = AXUIElementCopyActionNames((AXUIElementRef)el, &names);
+	*val = 0;
+	int st = kw_status(e);
+	if (e != kAXErrorSuccess) return st;
+	if (names && CFGetTypeID(names) == CFArrayGetTypeID()) {
+		CFStringRef want = kw_cf(action);
+		*val = CFArrayContainsValue(names, CFRangeMake(0, CFArrayGetCount(names)), want) ? 1 : 0;
+		CFRelease(want);
+	} else {
+		st = KW_ABSENT;
+	}
+	if (names) CFRelease(names);
+	return st;
 }
 
+// The action's AXError as the app returned it: KakaoTalk's send button answers
+// AXPress with kAXErrorFailure and sends anyway, so the caller decides by what it
+// sees afterwards, not by this code.
 static int kw_perform(uintptr_t el, const char *action) {
 	CFStringRef name = kw_cf(action);
 	AXError e = AXUIElementPerformAction((AXUIElementRef)el, name);
 	CFRelease(name);
-	return e == kAXErrorSuccess;
+	return (int)e;
 }
 
-// One key, with exactly the given modifier: a Shift the user holds must not turn
-// Return into a new line.
-static void kw_key(int code, int cmd) {
-	CGEventRef d = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, true);
-	CGEventRef u = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)code, false);
-	CGEventFlags f = cmd ? kCGEventFlagMaskCommand : 0;
-	if (d) { CGEventSetFlags(d, f); CGEventPost(kCGHIDEventTap, d); CFRelease(d); }
-	if (u) { CGEventSetFlags(u, f); CGEventPost(kCGHIDEventTap, u); CFRelease(u); }
-}
-
-static void kw_click(double x, double y, int clicks) {
-	CGPoint pt = CGPointMake(x, y);
-	for (int n = 1; n <= clicks; n++) {
-		CGEventType types[2] = {kCGEventLeftMouseDown, kCGEventLeftMouseUp};
-		for (int i = 0; i < 2; i++) {
-			CGEventRef ev = CGEventCreateMouseEvent(NULL, types[i], pt, kCGMouseButtonLeft);
-			if (!ev) continue;
-			CGEventSetIntegerValueField(ev, kCGMouseEventClickState, n);
-			CGEventPost(kCGHIDEventTap, ev);
-			CFRelease(ev);
-			usleep(20000);
-		}
-	}
-}
-
-static void kw_scroll(double x, double y, int lines) {
-	CGEventRef mv = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointMake(x, y), kCGMouseButtonLeft);
-	if (mv) { CGEventPost(kCGHIDEventTap, mv); CFRelease(mv); }
-	usleep(50000);
-	CGEventRef ev = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, lines);
-	if (ev) { CGEventPost(kCGHIDEventTap, ev); CFRelease(ev); }
-}
-
-// Bring an app to the front: NSRunningApplication's request, which recent macOS may
-// decline for a background process, plus AXFrontmost on its element (what System
-// Events' "set frontmost" did).
-static int kw_activate(int pid, float seconds) {
-	int ok = 0;
-	@autoreleasepool {
-		NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid];
-		if (a) ok = [a activateWithOptions:NSApplicationActivateAllWindows] ? 1 : 0;
-	}
-	AXUIElementRef e = AXUIElementCreateApplication((pid_t)pid);
-	if (e) {
-		AXUIElementSetMessagingTimeout(e, seconds);
-		if (AXUIElementSetAttributeValue(e, kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess) ok = 1;
-		CFRelease(e);
-	}
-	return ok;
-}
-
-static int kw_launch(const char *bundle) {
-	@autoreleasepool {
-		NSURL *url = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:[NSString stringWithUTF8String:bundle]];
-		if (!url) return 0;
-		NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration];
-		c.activates = YES;
-		[[NSWorkspace sharedWorkspace] openApplicationAtURL:url configuration:c completionHandler:nil];
-		return 1;
-	}
+static int kw_equal(uintptr_t a, uintptr_t b) {
+	return a && b && CFEqual((CFTypeRef)a, (CFTypeRef)b) ? 1 : 0;
 }
 */
 import "C"
@@ -329,52 +234,20 @@ func (s *cgSystem) close() {
 
 func (s *cgSystem) trusted() bool { return C.kw_trusted() == 1 }
 
-func (s *cgSystem) app(bundle string) (axElem, int, bool) {
+func (s *cgSystem) app(bundle string) (axElem, bool) {
 	cb := C.CString(bundle)
 	defer C.free(unsafe.Pointer(cb))
 	pid := int(C.kw_pid_for_bundle(cb))
 	if pid <= 0 {
-		return nil, 0, false
+		return nil, false
 	}
 	r := C.kw_app_element(C.int(pid), C.float(axTimeout.Seconds()))
 	if r == 0 {
-		return nil, 0, false
+		return nil, false
 	}
-	return s.keep(r), pid, true
+	return s.keep(r), true
 }
 
-func (s *cgSystem) focusedPID() (int, error) {
-	var pid C.int
-	if C.kw_focused_pid(&pid) != C.KW_OK {
-		return 0, errAXRead
-	}
-	return int(pid), nil
-}
-
-func (s *cgSystem) launch(bundle string) bool {
-	cb := C.CString(bundle)
-	defer C.free(unsafe.Pointer(cb))
-	return C.kw_launch(cb) == 1
-}
-
-func (s *cgSystem) activate(pid int) bool {
-	return C.kw_activate(C.int(pid), C.float(axTimeout.Seconds())) == 1
-}
-
-func (s *cgSystem) key(code int, cmd bool) {
-	c := 0
-	if cmd {
-		c = 1
-	}
-	C.kw_key(C.int(code), C.int(c))
-}
-
-func (s *cgSystem) click(x, y float64, clicks int) {
-	C.kw_click(C.double(x), C.double(y), C.int(clicks))
-}
-func (s *cgSystem) scroll(x, y float64, lines int) {
-	C.kw_scroll(C.double(x), C.double(y), C.int(lines))
-}
 func (s *cgSystem) sleep(d time.Duration) { time.Sleep(d) }
 func (s *cgSystem) now() time.Time        { return time.Now() }
 
@@ -437,27 +310,25 @@ func (e *cgElem) elems(attr string) ([]axElem, error) {
 	return out, nil
 }
 
-func (e *cgElem) elem(attr string) (axElem, error) {
+func (e *cgElem) settable(attr string) (bool, error) {
 	ca := C.CString(attr)
 	defer C.free(unsafe.Pointer(ca))
-	var st C.int
-	r := C.kw_copy_element(e.ref, ca, &st)
-	if _, err := readResult(st); err != nil || r == 0 {
-		return nil, err
-	}
-	return e.s.keep(r), nil
+	var v C.int
+	ok, err := readResult(C.kw_settable(e.ref, ca, &v))
+	return ok && v == 1, err
 }
 
-func (e *cgElem) frame() (axRect, error) {
-	var f [4]C.double
-	ok, err := readResult(C.kw_frame(e.ref, &f[0]))
-	if err != nil {
-		return axRect{}, err
-	}
-	if !ok {
-		return axRect{}, errAXRead
-	}
-	return axRect{X: float64(f[0]), Y: float64(f[1]), W: float64(f[2]), H: float64(f[3])}, nil
+func (e *cgElem) hasAction(action string) (bool, error) {
+	ca := C.CString(action)
+	defer C.free(unsafe.Pointer(ca))
+	var v C.int
+	ok, err := readResult(C.kw_has_action(e.ref, ca, &v))
+	return ok && v == 1, err
+}
+
+func (e *cgElem) same(other axElem) bool {
+	o, ok := other.(*cgElem)
+	return ok && C.kw_equal(e.ref, o.ref) == 1
 }
 
 func (e *cgElem) set(attr, v string) bool {
@@ -468,28 +339,8 @@ func (e *cgElem) set(attr, v string) bool {
 	return C.kw_set_string(e.ref, ca, cv, C.long(len(v))) == 1
 }
 
-func (e *cgElem) setFlag(attr string, v bool) bool {
-	ca := C.CString(attr)
-	defer C.free(unsafe.Pointer(ca))
-	b := 0
-	if v {
-		b = 1
-	}
-	return C.kw_set_bool(e.ref, ca, C.int(b)) == 1
-}
-
-func (e *cgElem) setRows(attr string, row axElem) bool {
-	r, ok := row.(*cgElem)
-	if !ok {
-		return false
-	}
-	ca := C.CString(attr)
-	defer C.free(unsafe.Pointer(ca))
-	return C.kw_set_rows(e.ref, ca, r.ref) == 1
-}
-
-func (e *cgElem) perform(action string) bool {
+func (e *cgElem) act(action string) int {
 	ca := C.CString(action)
 	defer C.free(unsafe.Pointer(ca))
-	return C.kw_perform(e.ref, ca) == 1
+	return int(C.kw_perform(e.ref, ca))
 }

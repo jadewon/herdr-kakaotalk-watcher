@@ -129,8 +129,8 @@ func TestSendValidatesText(t *testing.T) {
 			t.Fatalf("%s: %v", req, m)
 		}
 	}
-	w.fail = errors.New("chat not found in the list")
-	if m := reply(t, h, `{"op":"send","text":"hi"}`); m["ok"] != false || m["error"] != "chat not found in the list" {
+	w.fail = errors.New("chat window not open")
+	if m := reply(t, h, `{"op":"send","text":"hi"}`); m["ok"] != false || m["error"] != "chat window not open" {
 		t.Fatalf("a send error must come back: %v", m)
 	}
 }
@@ -246,7 +246,7 @@ func TestEachSendAttemptIsLogged(t *testing.T) {
 	}
 
 	send(secret)
-	w.fail = errors.New("chat window did not open")
+	w.fail = errors.New("send not confirmed")
 	send(secret)
 	w.fail = errors.New("unexpected: " + secret) // an error off the list is logged only as "send failed"
 	send(secret)
@@ -260,7 +260,7 @@ func TestEachSendAttemptIsLogged(t *testing.T) {
 
 	want := []string{
 		"send: ok",
-		"send failed: chat window did not open",
+		"send failed: send not confirmed",
 		"send failed: send failed",
 		"send failed: empty text",
 		"send failed: text longer than 2000 characters",

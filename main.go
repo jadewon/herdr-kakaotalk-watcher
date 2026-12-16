@@ -12,12 +12,13 @@
 // stays open until Esc. It asks this process, over an owner-only Unix socket
 // (server.go), for the watched chat's last messages, which live in memory only
 // (messages.go), shows the ones after your last reply, and asks it to send a
-// reply, which this process enters into the chat app by UI automation: it calls
-// the Accessibility API itself (send.go, ax.go, ax_darwin.go) under its own
-// Accessibility permission. Each send attempt leaves one log line, "send: ok" or
-// "send failed: <reason>", never the text, after one "send step: <step> <ms>ms"
-// line per step. -ax-dump runs the same row matcher read-only to show what it
-// sees in the app's window.
+// reply, which this process writes into the watched chat's open chat window and
+// sends with that window's send button, through the Accessibility API it calls
+// itself (send.go, ax.go, ax_darwin.go) under its own Accessibility permission;
+// the chat app is never brought to the front. Each send attempt leaves one log
+// line, "send: ok" or "send failed: <reason>", never the text, after one
+// "send step: <step> <ms>ms" line per step. -ax-dump runs the same window and
+// control finders read-only to show what a send would see.
 //
 // The person to watch comes from -sender or, normally, from WATCH_SENDER in the
 // .env file named by -env (envfile.go). The file is read again on every pass, so
@@ -91,8 +92,8 @@ func main() {
 	toastMod := flag.String("toast-mod", "bubble-toast", "Herdr mod that shows the 💬 toast")
 	clientOp := flag.String("client", "", "talk to the running watcher and print its JSON reply: messages | send (text on stdin, or -text-b64)")
 	textB64 := flag.String("text-b64", "", "with -client send: the text, base64 (for callers that cannot write to stdin)")
-	sendTest := flag.Bool("send-test", false, "ask the running watcher to send one fixed test line to your own self chat (never to a person)")
-	axDumpFlag := flag.Bool("ax-dump", false, "print, as one JSON object, what the reply's row matcher sees in KakaoTalk's open main window, and exit; sends nothing, presses nothing, never brings the app to front, prints no names or message text")
+	sendTest := flag.Bool("send-test", false, "ask the running watcher for its send test; it reports whether the watcher has Accessibility and never types or sends anything (the self chat cannot be identified)")
+	axDumpFlag := flag.Bool("ax-dump", false, "print, as one JSON object, what a reply sees in KakaoTalk's open windows (each chat window's input and send button, the main window's chat list), and exit; sends nothing, presses nothing, never brings the app to front, prints no names, titles or message text")
 	flag.Parse()
 
 	// Client modes only talk to the socket: no DB, no .env, no permission needed.

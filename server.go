@@ -5,7 +5,9 @@ package main
 //
 //	{"op":"messages"}            -> {"messages":[{"text","at","me"}], "error"?}
 //	{"op":"send","text":"..."}   -> {"ok":bool,"error":""}
-//	{"op":"send-test"}           -> {"ok":bool,"error":""}   one fixed line to your own self chat
+//	{"op":"send-test"}           -> {"ok":bool,"error":""}   a send to your own self chat; it stops at
+//	                                                          "self chat cannot be identified" once
+//	                                                          Accessibility is granted, before reading the app
 //
 // The recipient of "send" is always the watched chat; a request cannot name
 // another one. Sends run one at a time.
@@ -60,7 +62,7 @@ var (
 type handler struct {
 	messages func() ([]Message, error)
 	send     func(text string) error // to the watched chat, and only there
-	sendTest func() error            // the fixed line to the self chat
+	sendTest func() error            // the fixed line to the self chat (never sent: see runSend)
 	logf     func(format string, args ...any)
 	sendMu   sync.Mutex // one UI automation at a time
 }

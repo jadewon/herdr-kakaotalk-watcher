@@ -129,11 +129,14 @@ Installed. These steps are yours:
 
 2. Accessibility for the watcher, for replies from the 💬 window (it lets the watcher
    operate other apps' windows; the watcher calls the Accessibility API itself to
-   enter a reply into the chat app, so this is the only grant a reply needs):
+   enter a reply into the chat's open chat window, so this is the only grant a reply
+   needs; keep that chat window open, behind other windows if you like, not minimized):
    System Settings › Privacy & Security › Accessibility › +
    press ⌘⇧G, type  ~/.local/bin/$NAME  and add it. Re-add it after every rebuild too.
-   Check it, sending one line to your own self chat only:
+   Check it (types and sends nothing):
      ~/.local/bin/$NAME -send-test
+   "error":"self chat cannot be identified" = the grant works;
+   "error":"accessibility permission missing" = it does not.
 
 3. The Claude Code mod (💬 in the status line):
    claude plugin marketplace add "$REPO"
